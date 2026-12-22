@@ -36,7 +36,7 @@
   }
 
   // Short hair lies flat to the head; long hair carries more body.
-  function volume(s) { return 0.45 + 0.55 * Math.min(1, s.len / (MAX_LEN * 0.5)); }
+  function volume(s) { return 0.58 + 0.42 * Math.min(1, s.len / (MAX_LEN * 0.5)); }
 
   function createHair(opts) {
     opts = opts || {};
@@ -63,6 +63,7 @@
         sat: opts.sat == null ? 34 : opts.sat,
         lit: (opts.lit == null ? 26 : opts.lit) + (hash(i, 23) - 0.5) * 7,
         phase: hash(i, 29) * Math.PI * 2,
+        ox: 0, oy: 0, vx: 0, vy: 0,     // swing: where this strand is relative to rest
         // How far out from the skull this strand sits. Crown hair layers
         // deeper, temple hair frames the face.
         depth: clamp01(hash(i, 41) * 0.75 +
@@ -99,7 +100,7 @@
     var scalpRun = span * (HEAD.rx + HEAD.ry) * 0.5;
     // Hair sits on top of the head, not on its outline. Layers sit at
     // different distances out, and that spread is what reads as volume.
-    var pad = (6 + s.depth * 52) * volume(s);
+    var pad = (10 + s.depth * 74) * volume(s);
     var kx = HEAD.rx + pad, ky = HEAD.ry + pad;
     var ky2 = ky + 150, cy2 = HEAD.cy + 86;   // keeps hair off the face and neck
     var drop = 1 - 0.4 * s.curl;
@@ -130,7 +131,8 @@
       var off = Math.sin(i * curlFreq + s.phase + sway * 0.4) * curlAmp * ramp;
       if (crimpAmp) off += (Math.abs((i * 0.9) % 2 - 1) * 2 - 1) * crimpAmp * ramp;
       if (frizzAmp) off += (hash(s.phase * 100, i) - 0.5) * frizzAmp * 2 * ramp;
-      pts.push(x + px * off, y + py * off + sway * g * 3);
+      var swing = g * g;              // the tips move, the roots barely do
+      pts.push(x + px * off + s.ox * swing, y + py * off + sway * g * 3 + s.oy * swing);
     }
     return pts;
   }
@@ -192,13 +194,73 @@
     s.hue = (s.hue % 360 + 360) % 360;
   }
 
-  // Heat damage keeps working after you put the tool down: frizz creeps back.
+  // Hair swings on a spring: shove it and it follows, overshoots and settles.
+  var STIFF = 52, DAMP = 6.4, MAX_SWING = 86;
+
   function settle(hair, dt) {
     hair.time += dt;
+    var step = Math.min(dt, 1 / 50);
     for (var i = 0; i < hair.strands.length; i++) {
       var s = hair.strands[i];
+      // Heavier hair swings slower and further.
+      var w = 0.55 + 0.45 * (s.len / MAX_LEN);
+      s.vx += (-s.ox * STIFF / w - s.vx * DAMP) * step;
+      s.vy += (-s.oy * STIFF / w - s.vy * DAMP) * step;
+      s.ox += s.vx * step;
+      s.oy += s.vy * step;
+      var m = Math.hypot(s.ox, s.oy);
+      if (m > MAX_SWING) { s.ox *= MAX_SWING / m; s.oy *= MAX_SWING / m; }
       if (s.damage > 0.02) { s.frizz += s.damage * 0.055 * dt; normalise(s); }
     }
+  }
+
+  // The hand pushes the hair it drags through.
+  function push(hair, x, y, dx, dy, radius, force) {
+    var r2 = radius * radius, pts = [], moved = 0;
+    force = force == null ? 1 : force;
+    for (var i = 0; i < hair.strands.length; i++) {
+      var s = hair.strands[i];
+      strandPath(s, hair.time, pts);
+      var best = Infinity, bestAt = 0;
+      for (var p = 0; p < pts.length; p += 6) {
+        var ddx = pts[p] - x, ddy = pts[p + 1] - y;
+        var d2 = ddx * ddx + ddy * ddy;
+        if (d2 < best) { best = d2; bestAt = p / (pts.length - 2); }
+      }
+      if (best > r2) continue;
+      var fall = 1 - Math.sqrt(best) / radius;
+      // Catch a strand near its tip and it whips; catch it at the root and it hardly moves.
+      var k = fall * fall * force * (0.35 + 0.65 * bestAt) * 13;
+      s.vx += dx * k; s.vy += dy * k;
+      moved++;
+    }
+    return moved;
+  }
+
+  // Adjacent strands averaged into the thick locks the hair is drawn as.
+  function locks(hair, count) {
+    var n = hair.strands.length, out = [];
+    var per = n / count;
+    for (var j = 0; j < count; j++) {
+      var from = Math.floor(j * per), to = Math.max(from + 1, Math.floor((j + 1) * per));
+      var acc = { a: 0, len: 0, curl: 0, crimp: 0, frizz: 0, shine: 0, damage: 0,
+        sat: 0, lit: 0, phase: 0, depth: 0, ox: 0, oy: 0 };
+      var hx = 0, hy = 0, m = 0;
+      for (var i = from; i < to && i < n; i++) {
+        var s = hair.strands[i];
+        for (var k in acc) acc[k] += s[k];
+        hx += Math.cos(s.hue * Math.PI / 180); hy += Math.sin(s.hue * Math.PI / 180);
+        m++;
+      }
+      for (var k2 in acc) acc[k2] /= m;
+      acc.hue = (Math.atan2(hy / m, hx / m) * 180 / Math.PI + 360) % 360;
+      acc.phase = hair.strands[from].phase;      // keep one strand's wobble, not a mush
+      acc.back = acc.depth > 0.52;
+      acc.ax = HEAD.cx + HEAD.rx * Math.cos(acc.a);
+      acc.ay = HEAD.cy + HEAD.ry * Math.sin(acc.a);
+      out.push(acc);
+    }
+    return out;
   }
 
   // The averages the client's order is judged against.
@@ -228,6 +290,7 @@
     MAX_LEN: MAX_LEN, MIN_LEN: MIN_LEN, SEG: SEG,
     createHair: createHair, cloneHair: cloneHair, strandPath: strandPath,
     applyTool: applyTool, settle: settle, stats: stats, normalise: normalise,
+    push: push, locks: locks, MAX_SWING: MAX_SWING,
     toolNames: toolNames, hash: hash, volume: volume,
     setMotion: function (v) { motion = v ? 1 : 0; },
     hueDelta: hueDelta, hueDistance: hueDistance, hueLerp: hueLerp,

@@ -53,7 +53,7 @@
     // Crimping is a rarer, louder ask; it never pairs with ringlets.
     var crimped = curl.key !== 'ringlet' && rnd() < Math.min(0.42, 0.1 + day * 0.05);
     var wants = [length.label, curl.label];
-    if (crimped) wants.push('crimped all over');
+    if (crimped) wants.push('crimped');
     wants.push(colour.label, finish.label);
     return {
       name: pick(NAMES, rnd),

@@ -16,13 +16,17 @@ const html = read('index.html');
 const head = html.slice(html.indexOf('<head>') + 6, html.indexOf('</head>'));
 const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'));
 
-// Keep the title, the descriptions and the web font; drop what the skeleton owns.
+// Keep the title, the descriptions and the web font; drop what the skeleton owns
+// and the home-screen icon, which only means something on the standalone page.
 const keep = head.split('\n').filter(line => {
   const l = line.trim();
   if (!l) return false;
   if (l.startsWith('<meta charset')) return false;
   if (l.startsWith('<meta name="viewport"')) return false;
+  if (l.startsWith('<meta name="theme-color"')) return false;
+  if (/^<meta name="(mobile|apple-mobile)/.test(l)) return false;
   if (l.startsWith('<link rel="preconnect"')) return false;
+  if (/^<link rel="(apple-touch-icon|icon|manifest)"/.test(l)) return false;
   if (l.includes('href="css/')) return false;
   return true;
 }).join('\n');
