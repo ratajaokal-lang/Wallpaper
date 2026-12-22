@@ -35,3 +35,11 @@ npm run demo-data   # regenerate sample/demo.pgn + js/demo-data.js
 ```
 
 `js/chess.js` passes standard perft counts (start position, Kiwipete and three other reference positions).
+
+---
+
+## Also in this repo
+
+**[Sage & Shears](salon/)** — a cosy hair-salon game. Match each client's
+handwritten ticket with brush, scissors, curl, crimp, dye and gloss, without
+scorching the hair. Open `salon/index.html`, or `npm run test:salon`.
