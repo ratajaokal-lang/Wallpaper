@@ -20,6 +20,11 @@
     { key: 'wave',     label: 'soft waves',      curl: 0.42 },
     { key: 'ringlet',  label: 'tight ringlets',  curl: 0.88 }
   ];
+  var FRINGES = [
+    { key: 'none',    label: 'no fringe',          fringe: 0.0 },
+    { key: 'blunt',   label: 'a blunt fringe',     fringe: 0.5 },
+    { key: 'curtain', label: 'long curtain bangs', fringe: 0.86 }
+  ];
   var FINISH = [
     { key: 'natural', label: 'natural finish', shine: 0.32 },
     { key: 'glossy',  label: 'glass-gloss',    shine: 0.88 }
@@ -50,18 +55,22 @@
     var curl = pick(CURLS, rnd);
     var colour = pick(COLOURS, rnd);
     var finish = pick(FINISH, rnd);
+    var fringe = pick(FRINGES, rnd);
     // Crimping is a rarer, louder ask; it never pairs with ringlets.
     var crimped = curl.key !== 'ringlet' && rnd() < Math.min(0.42, 0.1 + day * 0.05);
-    var wants = [length.label, curl.label];
+    var wants = [length.label, fringe.label, curl.label];
     if (crimped) wants.push('crimped');
     wants.push(colour.label, finish.label);
     return {
+    FRINGES: FRINGES,
       name: pick(NAMES, rnd),
       aside: pick(ASIDES, rnd),
       wants: wants,
       length: length, curl: curl, colour: colour, finish: finish, crimped: crimped,
+      fringe: fringe,
       target: {
         len: length.len,
+        fringe: fringe.fringe,
         curl: curl.curl,
         crimp: crimped ? 0.8 : 0.03,
         shine: finish.shine,
@@ -75,6 +84,7 @@
   var TRAITS = [
     { key: 'len',   label: 'Length',   weight: 1.3, tol: 0.26 },
     { key: 'curl',  label: 'Curl',     weight: 1.3, tol: 0.36 },
+    { key: 'fringe', label: 'Fringe',  weight: 1.0, tol: 0.3 },
     { key: 'hue',   label: 'Colour',   weight: 1.2, tol: 62, hue: true },
     { key: 'frizz', label: 'Smoothness', weight: 0.9, tol: 0.34 },
     { key: 'crimp', label: 'Crimp',    weight: 0.7, tol: 0.42 },
@@ -85,9 +95,11 @@
     var total = 0, sum = 0, parts = [];
     for (var i = 0; i < TRAITS.length; i++) {
       var t = TRAITS[i];
+      // A stat the caller did not supply counts as zero rather than poisoning
+      // the whole score with a NaN that reaches the meters silently.
       var diff = t.hue
-        ? Hair.hueDistance(stats.hue, client.target.hue)
-        : Math.abs(stats[t.key] - client.target[t.key]);
+        ? Hair.hueDistance(stats.hue || 0, client.target.hue)
+        : Math.abs((stats[t.key] || 0) - client.target[t.key]);
       var got = Math.max(0, 1 - diff / t.tol);
       parts.push({ key: t.key, label: t.label, got: got, weight: t.weight });
       sum += got * t.weight;
@@ -95,7 +107,7 @@
     }
     var pct = Math.round((sum / total) * 100);
     // Scorched hair costs you, however well the shape came out.
-    var penalty = Math.round(stats.damage * 22);
+    var penalty = Math.round((stats.damage || 0) * 22);
     pct = Hair.clamp(pct - penalty, 0, 100);
     var stars = pct >= 86 ? 3 : pct >= 66 ? 2 : pct >= 42 ? 1 : 0;
     return {
@@ -121,6 +133,14 @@
     var t = client.target, k = worst.key;
     if (k === 'len') return stats.len > t.len ? 'Shorter next time — the scissors.' : 'She wanted it longer — more tonic.';
     if (k === 'curl') return stats.curl > t.curl ? 'Too much curl. Iron some of it out.' : 'Needs more wand work.';
+    if (k === 'fringe') {
+      if (stats.fringe > t.fringe) {
+        return client.fringe.key === 'none'
+          ? 'Snip the fringe off — she did not want one.'
+          : 'The fringe wants taking up, above the brows.';
+      }
+      return 'She wanted a fringe. Tonic at the parting, then cut it level.';
+    }
     if (k === 'hue') return 'The colour is off. Hold the dye on longer.';
     if (k === 'frizz') return 'Frizzy. Brush it through, or a little gloss.';
     if (k === 'crimp') return client.crimped ? 'She asked for crimping.' : 'Crimp it out — she did not want it.';

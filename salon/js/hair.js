@@ -15,6 +15,10 @@
   var SEG = 9;                  // length of one strand segment, stage units
   var MAX_LEN = 420, MIN_LEN = 56;
   var STRANDS = 240;
+  // The fringe is its own crop of hair: rooted at the parting, falling forward
+  // over the forehead rather than away around the skull. It can be cut back to
+  // nothing and grown out again, so it has its own length range.
+  var FRINGE = 46, FRINGE_MAX = 330;
   var motion = 1;            // set to 0 to hold the hair still (reduced motion)
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -72,12 +76,42 @@
       });
       strands[i].back = strands[i].depth > 0.52;
     }
-    return { strands: strands, time: 0 };
+    var body = strands.length;
+    var f = opts.fringe == null ? 0.55 : opts.fringe;
+    for (var j = 0; j < FRINGE; j++) {
+      var fu = FRINGE === 1 ? 0 : (j / (FRINGE - 1)) * 2 - 1;
+      fu += (hash(j, 53) - 0.5) * 0.05;
+      strands.push({
+        a: Math.PI * 1.5 + fu * 0.34,
+        fringe: true,
+        fu: fu,
+        ax: HEAD.cx + fu * HEAD.rx * 0.74,
+        ay: HEAD.cy - HEAD.ry * 0.9,
+        len: clamp(f * FRINGE_MAX + (hash(j, 59) - 0.5) * 22, 0, FRINGE_MAX),
+        minLen: 0, maxLen: FRINGE_MAX,
+        curl: clamp01((opts.curl == null ? 0.12 : opts.curl) + (hash(j, 61) - 0.5) * 0.06),
+        crimp: clamp01(opts.crimp || 0),
+        frizz: clamp01((opts.frizz == null ? 0.18 : opts.frizz) + (hash(j, 67) - 0.5) * 0.1),
+        shine: clamp01((opts.shine == null ? 0.34 : opts.shine) + (hash(j, 71) - 0.5) * 0.08),
+        damage: 0,
+        hue: baseHue + (hash(j, 73) - 0.5) * 6,
+        sat: opts.sat == null ? 34 : opts.sat,
+        lit: (opts.lit == null ? 26 : opts.lit) + (hash(j, 79) - 0.5) * 7,
+        phase: hash(j, 83) * Math.PI * 2,
+        ox: 0, oy: 0, vx: 0, vy: 0,
+        depth: 0.1 + 0.2 * hash(j, 89),
+        back: false
+      });
+    }
+    return { strands: strands, time: 0, body: body };
   }
+
+  function bodyCount(hair) { return hair.body == null ? hair.strands.length : hair.body; }
 
   function cloneHair(hair) {
     return {
       time: hair.time,
+      body: hair.body,
       strands: hair.strands.map(function (s) {
         var c = {}; for (var k in s) c[k] = s[k]; return c;
       })
@@ -87,7 +121,50 @@
   /* Geometry. A strand leaves its anchor along the skull tangent, bends toward
      gravity, and carries curl, crimp and frizz as offsets across that line.
      Curl also pulls the strand up, so tight ringlets visibly sit shorter. */
+  /* A fringe falls forward from the parting and lies on the forehead, so it
+     gets none of the keep-off-the-face logic below — lying on her face is the
+     entire point of it. */
+  function fringePath(s, time, out) {
+    var pts = out || [];
+    pts.length = 0;
+    if (s.len < 5) return pts;
+    var u = s.fu;
+    // Spans the forehead between the temples, not the whole skull out to the
+    // ears: a fringe rooted that wide is a curtain, and cutting it would mean
+    // taking the scissors to the sides of her head.
+    var x = HEAD.cx + u * HEAD.rx * 0.74;
+    var y = HEAD.cy - HEAD.ry * Math.sqrt(Math.max(0, 1 - u * u * 0.56)) * 0.95;
+    var dx = u * 0.44, dy = 1;
+    var m0 = Math.hypot(dx, dy) || 1; dx /= m0; dy /= m0;
+    var drop = 1 - 0.36 * s.curl;
+    var steps = Math.max(2, Math.round(s.len * drop / SEG));
+    var curlAmp = 20 * s.curl, curlFreq = 0.55 + 0.55 * s.curl;
+    var crimpAmp = 9 * s.crimp;
+    var frizzAmp = 7 * s.frizz;
+    var sway = motion * Math.sin(time * 0.9 + s.phase) * 0.9;
+    pts.push(x, y);
+    for (var i = 1; i <= steps; i++) {
+      var g = i / steps;
+      // Splays outward a little as it falls, so it frames the face rather
+      // than hanging in a slab.
+      dx = lerp(dx, u * 0.3, 0.05);
+      dy = lerp(dy, 1, 0.12);
+      var m = Math.hypot(dx, dy) || 1; dx /= m; dy /= m;
+      x += dx * SEG; y += dy * SEG;
+      var px = -dy, py = dx;
+      var ramp = Math.min(1, i / 3);
+      var off = Math.sin(i * curlFreq + s.phase + sway * 0.4) * curlAmp * ramp;
+      if (crimpAmp) off += (Math.abs((i * 0.9) % 2 - 1) * 2 - 1) * crimpAmp * ramp;
+      if (frizzAmp) off += (hash(s.phase * 100, i) - 0.5) * frizzAmp * 2 * ramp;
+      var swing = g * g;
+      pts.push(x + px * off + s.ox * swing * 0.7,
+        y + py * off + sway * g * 2 + s.oy * swing * 0.7);
+    }
+    return pts;
+  }
+
   function strandPath(s, time, out) {
+    if (s.fringe) return fringePath(s, time, out);
     var pts = out || [];
     pts.length = 0;
     var left = s.a < Math.PI * 1.5;
@@ -158,32 +235,49 @@
 
   function toolNames() { return Object.keys(TOOLS); }
 
+  var hitS = [], hitK = [];
   function applyTool(hair, tool, x, y, radius, dt, opts) {
     var fn = TOOLS[tool];
     if (!fn) throw new Error('unknown tool: ' + tool);
-    var r2 = radius * radius, pts = [], touched = 0;
+    var r2 = radius * radius, pts = [], touched = 0, shield = 0;
+    hitS.length = 0; hitK.length = 0;
     for (var i = 0; i < hair.strands.length; i++) {
       var s = hair.strands[i];
       strandPath(s, hair.time, pts);
+      /* Hair is worked where it hangs, not where it is rooted. Without this
+         the roots give every strand on the head a hit at the crown, so
+         trimming a fringe at the forehead sheared the whole head with it. */
+      var skip = Math.floor(pts.length * 0.28 / 6) * 6;
       var best = Infinity;
-      for (var p = 0; p < pts.length; p += 6) {    // every third point is plenty
+      for (var p = skip; p < pts.length; p += 6) {   // every third point is plenty
         var ddx = pts[p] - x, ddy = pts[p + 1] - y;
         var d2 = ddx * ddx + ddy * ddy;
         if (d2 < best) best = d2;
       }
       if (best > r2) continue;
       var fall = 1 - Math.sqrt(best) / radius;
-      var k = Math.pow(fall, 1.5) * dt * 3.4;
+      if (s.fringe && fall > shield) shield = fall;
+      hitS.push(s); hitK.push(fall);
+    }
+    /* The fringe hangs in front of everything behind it, so it takes the
+       scissors — and the dye, and the heat — first. Without this you could not
+       trim a fringe without shearing the length behind it, and the brief now
+       asks for both. Cut the fringe away and the shield goes with it. */
+    for (var j = 0; j < hitS.length; j++) {
+      var st = hitS[j];
+      var k = Math.pow(hitK[j], 1.5) * dt * 3.4;
+      if (!st.fringe) k *= 1 - 0.82 * shield;
       if (k <= 0) continue;
       touched++;
-      fn(s, k, opts || {});
-      normalise(s);
+      fn(st, k, opts || {});
+      normalise(st);
     }
     return touched;
   }
 
   function normalise(s) {
-    s.len = clamp(s.len, MIN_LEN, MAX_LEN);
+    s.len = clamp(s.len, s.minLen == null ? MIN_LEN : s.minLen,
+      s.maxLen == null ? MAX_LEN : s.maxLen);
     s.curl = clamp01(s.curl);
     s.crimp = clamp01(s.crimp);
     s.damage = clamp01(s.damage);
@@ -238,44 +332,53 @@
   }
 
   // Adjacent strands averaged into the thick locks the hair is drawn as.
-  function locks(hair, count) {
-    var n = hair.strands.length, out = [];
+  function locks(hair, count, part) {
+    var all = hair.strands, from0 = 0, n = bodyCount(hair);
+    if (part === 'fringe') { from0 = n; n = all.length - from0; }
+    var out = [];
     var per = n / count;
     for (var j = 0; j < count; j++) {
-      var from = Math.floor(j * per), to = Math.max(from + 1, Math.floor((j + 1) * per));
+      var from = from0 + Math.floor(j * per), to = Math.max(from + 1, from0 + Math.floor((j + 1) * per));
       var acc = { a: 0, len: 0, curl: 0, crimp: 0, frizz: 0, shine: 0, damage: 0,
         sat: 0, lit: 0, phase: 0, depth: 0, ox: 0, oy: 0 };
       var hx = 0, hy = 0, m = 0;
-      for (var i = from; i < to && i < n; i++) {
-        var s = hair.strands[i];
+      for (var i = from; i < to && i < from0 + n; i++) {
+        var s = all[i];
         for (var k in acc) acc[k] += s[k];
+        if (s.fringe) { acc.fringe = true; acc.fu = (acc.fu || 0) + s.fu; }
         hx += Math.cos(s.hue * Math.PI / 180); hy += Math.sin(s.hue * Math.PI / 180);
         m++;
       }
       for (var k2 in acc) acc[k2] /= m;
       acc.hue = (Math.atan2(hy / m, hx / m) * 180 / Math.PI + 360) % 360;
-      acc.phase = hair.strands[from].phase;      // keep one strand's wobble, not a mush
-      acc.back = acc.depth > 0.52;
+      acc.phase = all[from].phase;      // keep one strand's wobble, not a mush
+      acc.back = !acc.fringe && acc.depth > 0.52;
+      if (acc.fringe) { acc.fu /= m; acc.minLen = 0; acc.maxLen = FRINGE_MAX; }
       acc.ax = HEAD.cx + HEAD.rx * Math.cos(acc.a);
       acc.ay = HEAD.cy + HEAD.ry * Math.sin(acc.a);
-      out.push(acc);
+      if (acc.len >= 5 || !acc.fringe) out.push(acc);
     }
     return out;
   }
 
   // The averages the client's order is judged against.
   function stats(hair) {
-    var n = hair.strands.length, len = 0, curl = 0, crimp = 0, frizz = 0, shine = 0, damage = 0;
-    var hx = 0, hy = 0;
+    var all = hair.strands, n = all.length, body = bodyCount(hair);
+    var len = 0, curl = 0, crimp = 0, frizz = 0, shine = 0, damage = 0;
+    var hx = 0, hy = 0, fringe = 0, fn = 0;
     for (var i = 0; i < n; i++) {
-      var s = hair.strands[i];
-      len += s.len; curl += s.curl; crimp += s.crimp;
+      var s = all[i];
+      // The fringe keeps its own length reading: averaging a brow-skimming
+      // fringe into the body would make every cut score as too short.
+      if (s.fringe) { fringe += s.len; fn++; } else { len += s.len; }
+      curl += s.curl; crimp += s.crimp;
       frizz += s.frizz; shine += s.shine; damage += s.damage;
       var rad = s.hue * Math.PI / 180;
       hx += Math.cos(rad); hy += Math.sin(rad);
     }
     return {
-      len: len / n / MAX_LEN,
+      fringe: fn ? fringe / fn / FRINGE_MAX : 0,
+      len: len / body / MAX_LEN,
       curl: curl / n,
       crimp: crimp / n,
       frizz: frizz / n,
@@ -287,7 +390,8 @@
 
   return {
     STAGE_W: STAGE_W, STAGE_H: STAGE_H, HEAD: HEAD,
-    MAX_LEN: MAX_LEN, MIN_LEN: MIN_LEN, SEG: SEG,
+    MAX_LEN: MAX_LEN, MIN_LEN: MIN_LEN, SEG: SEG, FRINGE_MAX: FRINGE_MAX,
+    bodyCount: bodyCount,
     createHair: createHair, cloneHair: cloneHair, strandPath: strandPath,
     applyTool: applyTool, settle: settle, stats: stats, normalise: normalise,
     push: push, locks: locks, MAX_SWING: MAX_SWING,

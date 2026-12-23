@@ -11,7 +11,7 @@
   'use strict';
 
   var H = Hair.HEAD;
-  var LOCKS = 46;
+  var LOCKS = 46, FRINGE_LOCKS = 16;
   var FLOOR = 1010;
 
   /* The client is a painted sprite rather than canvas ovals: a face assembled
@@ -419,9 +419,12 @@
   var bucket = [];
   for (var bq = 0; bq < BUCKETS; bq++) bucket.push({ n: 0, idx: [] });
   var buf = [];
-  function hairMass(ctx, hair, locks, back, c, w0) {
+  function hairMass(ctx, hair, locks, part, c, w0) {
+    var back = part === 'back', fringe = part === 'fringe';
     var sel = [], i;
-    for (i = 0; i < locks.length; i++) if (!!locks[i].back === back) sel.push(locks[i]);
+    for (i = 0; i < locks.length; i++) {
+      if (fringe || !!locks[i].back === back) sel.push(locks[i]);
+    }
     var T = tone(sel);
     if (!T) return;
     var dim = back ? 0.76 : 1;
@@ -436,7 +439,7 @@
     var dome = null;
     ctx.beginPath();
     for (i = 0; i < sel.length; i++) ribbon(ctx, sel[i], hair, w0, paths[i]);
-    if (!back) dome = capPath(ctx, hair);
+    if (part === 'front') dome = capPath(ctx, hair);
 
     ctx.strokeStyle = dark; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
 
@@ -490,7 +493,8 @@
     var all = hair.strands;
     for (var b2 = 0; b2 < BUCKETS; b2++) { bucket[b2].n = 0; }
     for (i = 0; i < all.length; i++) {
-      if ((all[i].depth > 0.52) !== back) continue;
+      if (!!all[i].fringe !== fringe) continue;
+      if (!fringe && (all[i].depth > 0.52) !== back) continue;
       var v2 = Hair.hash(all[i].phase * 37, i);
       // bucketed by shade AND by hue, so a dyed patch keeps its own colour
       var bi = (((all[i].hue / 30) | 0) % 12) * SHADES + Math.min(SHADES - 1, (v2 * SHADES) | 0);
@@ -681,6 +685,7 @@
     var breath = Math.sin(t * 1.15) * 5;
     var bob = breath * 1.5 + Math.sin(t * 0.47) * 3;
     var locks = Hair.locks(hair, LOCKS);
+    var bangs = Hair.locks(hair, FRINGE_LOCKS, 'fringe');
     var w0 = 26;
 
     ctx.save();
@@ -688,7 +693,7 @@
     room(ctx, c, t, view);
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
-    hairMass(ctx, hair, locks, true, c, w0 * 1.35);
+    hairMass(ctx, hair, locks, 'back', c, w0 * 1.35);
     ctx.restore();
 
     if (!art.base) neck(ctx, c, bob);
@@ -696,7 +701,9 @@
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
     if (art.base) client(ctx, mood); else face(ctx, c, t, mood);
-    hairMass(ctx, hair, locks, false, c, w0);
+    hairMass(ctx, hair, locks, 'front', c, w0);
+    // The fringe is the frontmost layer: it lies on the forehead, over her.
+    if (bangs.length) hairMass(ctx, hair, bangs, 'fringe', c, w0 * 0.74);
     ctx.restore();
 
     if (opts.particles) particles(ctx, opts.particles);

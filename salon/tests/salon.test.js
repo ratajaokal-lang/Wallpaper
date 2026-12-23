@@ -140,7 +140,7 @@ test('hair built to the order scores full marks; the opposite scores badly', () 
     const c = Clients.newClient(5, rnd);
     const t = c.target;
     const perfect = Hair.createHair({
-      len: t.len * Hair.MAX_LEN, curl: t.curl, crimp: t.crimp,
+      len: t.len * Hair.MAX_LEN, curl: t.curl, crimp: t.crimp, fringe: t.fringe,
       frizz: t.frizz, shine: t.shine, hue: t.hue, sat: t.sat, lit: t.lit
     });
     const good = Clients.score(Hair.stats(perfect), c);
@@ -149,6 +149,7 @@ test('hair built to the order scores full marks; the opposite scores badly', () 
 
     const wrong = Hair.createHair({
       len: (1.02 - t.len) * Hair.MAX_LEN, curl: 1 - t.curl, crimp: 1 - t.crimp,
+      fringe: 1 - t.fringe,
       frizz: 0.9, shine: 1 - t.shine, hue: (t.hue + 180) % 360, sat: t.sat, lit: t.lit
     });
     assert.ok(Clients.score(Hair.stats(wrong), c).pct < 35);
@@ -160,7 +161,7 @@ test('scorching the hair costs you marks', () => {
   const c = Clients.newClient(4, rnd);
   const t = c.target;
   const opts = {
-    len: t.len * Hair.MAX_LEN, curl: t.curl, crimp: t.crimp,
+    len: t.len * Hair.MAX_LEN, curl: t.curl, crimp: t.crimp, fringe: t.fringe,
     frizz: t.frizz, shine: t.shine, hue: t.hue, sat: t.sat, lit: t.lit
   };
   const clean = Clients.score(Hair.stats(Hair.createHair(opts)), c);
@@ -176,6 +177,9 @@ test('a tip is never negative and three stars always beat none', () => {
   const c = Clients.newClient(2, rnd);
   const zero = Clients.score({ len: 0, curl: 0, crimp: 0, frizz: 1, shine: 0, damage: 1, hue: (c.target.hue + 180) % 360 }, c);
   assert.ok(zero.tip >= 0 && zero.pct >= 0);
+  // A stat the caller forgot must not turn the whole score into NaN.
+  const sparse = Clients.score({ hue: c.target.hue }, c);
+  assert.ok(Number.isFinite(sparse.pct) && sparse.pct >= 0 && sparse.pct <= 100);
   assert.strictEqual(Clients.verdict({ stars: 0 }), 'She is putting her hat back on.');
   assert.ok(Clients.verdict({ stars: 3 }).length > 0);
 });
@@ -186,4 +190,42 @@ test('the hint points at whatever is furthest from the order', () => {
   const tooShort = { len: 0.02, curl: c.target.curl, crimp: c.target.crimp, frizz: c.target.frizz, shine: c.target.shine, damage: 0, hue: c.target.hue };
   const res = Clients.score(tooShort, c);
   assert.match(Clients.hint(res, tooShort, c), /longer|tonic/i);
+});
+
+test('the fringe is cut and scored on its own, not mixed into the length', () => {
+  const hair = Hair.createHair({ len: 300, fringe: 0.6 });
+  const before = Hair.stats(hair);
+  assert.ok(before.fringe > 0.5 && before.fringe < 0.7);
+
+  // Drawn across the forehead with the brush the game actually uses, stopping
+  // when the fringe is off — what a player watching the meter would do.
+  const sweep = (tool, until) => {
+    let passes = 0;
+    while (!until(Hair.stats(hair)) && passes++ < 200) {
+      for (let k = -2; k <= 2; k++) {
+        Hair.applyTool(hair, tool, Hair.HEAD.cx + k * 60, Hair.HEAD.cy - 60, 150, 0.05);
+      }
+    }
+    return passes;
+  };
+
+  assert.ok(sweep('snip', st => st.fringe < 0.04) < 200, 'the fringe can be cut off');
+  const after = Hair.stats(hair);
+  assert.ok(after.fringe < 0.04, 'fringe cut back to ' + after.fringe);
+  // The length behind it survives: the fringe is in front and takes the cut.
+  assert.ok(after.len > before.len * 0.85, 'the body was shorn too: ' + after.len);
+
+  sweep('tonic', st => st.fringe > 0.4);        // and it grows back
+  assert.ok(Hair.stats(hair).fringe > 0.4);
+});
+
+test('a fringe strand lies over the forehead, not out around the skull', () => {
+  const hair = Hair.createHair({ len: 300, fringe: 0.7 });
+  const mid = hair.strands.filter(s => s.fringe && Math.abs(s.fu) < 0.1)[0];
+  assert.ok(mid, 'there is a fringe strand at the centre');
+  const pts = Hair.strandPath(mid, 0, []);
+  const tipY = pts[pts.length - 1], tipX = pts[pts.length - 2];
+  assert.ok(tipY > Hair.HEAD.cy, 'it falls past the middle of the head');
+  assert.ok(Math.abs(tipX - Hair.HEAD.cx) < Hair.HEAD.rx,
+    'it stays over the face rather than sweeping outside the skull');
 });
