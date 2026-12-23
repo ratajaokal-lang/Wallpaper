@@ -530,6 +530,7 @@
   /* ---------- boot ---------- */
   function start(restored) {
     Hair.setMotion(!reduced);
+    Draw.loadArt('art/client.webp');
     load();
     if (restored && restored.day) {
       state.day = restored.day; state.coins = restored.coins || 0; state.best = restored.best || 0;

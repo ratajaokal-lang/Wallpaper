@@ -100,9 +100,9 @@
     var scalpRun = span * (HEAD.rx + HEAD.ry) * 0.5;
     // Hair sits on top of the head, not on its outline. Layers sit at
     // different distances out, and that spread is what reads as volume.
-    var pad = (10 + s.depth * 74) * volume(s);
+    var pad = (5 + s.depth * 44) * volume(s);
     var kx = HEAD.rx + pad, ky = HEAD.ry + pad;
-    var ky2 = ky + 150, cy2 = HEAD.cy + 86;   // keeps hair off the face and neck
+    var ky2 = ky + 112, cy2 = HEAD.cy + 78;   // keeps hair off the face and neck
     var drop = 1 - 0.4 * s.curl;
     var steps = Math.max(3, Math.round((s.len * drop + scalpRun) / SEG));
     var curlAmp = 26 * s.curl, curlFreq = 0.5 + 0.55 * s.curl;

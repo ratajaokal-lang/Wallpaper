@@ -35,11 +35,16 @@ const css = read('css/salon.css');
 const scripts = Array.from(body.matchAll(/<script src="([^"]+)"><\/script>/g), m => m[1]);
 let markup = body.replace(/\s*<script src="[^"]+"><\/script>/g, '');
 
+// The standalone file has no folder beside it, so the art is inlined.
+const artPath = path.join(root, 'art', 'client.webp');
+const artUri = 'data:image/webp;base64,' + fs.readFileSync(artPath).toString('base64');
+const inlineArt = src => read(src).trim().replace("'art/client.webp'", "'" + artUri + "'");
+
 const parts = [
   keep,
   '<style>\n' + css.trim() + '\n</style>',
   markup.trim(),
-  ...scripts.map(src => '<script>\n' + read(src).trim() + '\n</script>')
+  ...scripts.map(src => '<script>\n' + inlineArt(src) + '\n</script>')
 ];
 
 fs.mkdirSync(path.dirname(out), { recursive: true });

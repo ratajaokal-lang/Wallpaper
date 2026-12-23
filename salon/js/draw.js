@@ -14,6 +14,21 @@
   var LOCKS = 34;
   var FLOOR = 1010;
 
+  /* The client is a painted sprite rather than canvas ovals: a face assembled
+     from ellipses always lands in the uncanny valley. Her skull is fitted to
+     Hair.HEAD so the procedural hair still roots in the right place, and the
+     drawn face below stays as the fallback until the art loads. */
+  var SPRITE = { x: 288.9, y: 252.4, w: 423, h: 581.5 };
+  var art = null;
+  function loadArt(src) {
+    if (typeof Image === 'undefined') return null;
+    var i = new Image();
+    i.decoding = 'async';
+    i.onload = function () { art = i; };
+    i.src = src;
+    return i;
+  }
+
   var THEMES = {
     light: {
       wallTop: '#F0E4CC', wallLow: '#E3D4B6', floor: '#D8C4A2', floorEdge: '#C4AC86',
@@ -161,9 +176,9 @@
     ctx.translate(0, breath * 0.5);
     ctx.beginPath();
     ctx.moveTo(110, 1420);
-    ctx.quadraticCurveTo(206, 890, 418, 824);
-    ctx.lineTo(582, 824);
-    ctx.quadraticCurveTo(794, 890, 890, 1420);
+    ctx.quadraticCurveTo(200, 866, 416, 792);
+    ctx.lineTo(584, 792);
+    ctx.quadraticCurveTo(800, 866, 890, 1420);
     ctx.closePath();
     var g = ctx.createLinearGradient(0, 810, 0, 1240);
     g.addColorStop(0, c.sage); g.addColorStop(1, c.sageDark);
@@ -171,11 +186,11 @@
     ctx.strokeStyle = c.ink; ctx.lineWidth = 6.5; ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(424, 832); ctx.quadraticCurveTo(500, 906, 576, 832);
+    ctx.moveTo(422, 800); ctx.quadraticCurveTo(500, 876, 578, 800);
     ctx.lineWidth = 5.5; ctx.stroke();
     // Folds.
     ctx.strokeStyle = c.inkSoft; ctx.lineWidth = 4;
-    [[330, 905], [500, 930], [670, 905]].forEach(function (p) {
+    [[330, 880], [500, 906], [670, 880]].forEach(function (p) {
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[0] - 14, 1250); ctx.stroke();
     });
     ctx.restore();
@@ -301,111 +316,192 @@
 
   /* ---------------- hair ---------------- */
 
-  // A dome under the locks, so no parting ever shows the wall through it.
-  function cap(ctx, hair) {
-    var n = 0, hx = 0, hy = 0, sat = 0, lit = 0, vol = 0, curl = 0;
-    for (var i = 0; i < hair.strands.length; i++) {
-      var s = hair.strands[i];
-      hx += Math.cos(s.hue * Math.PI / 180); hy += Math.sin(s.hue * Math.PI / 180);
-      sat += s.sat; lit += s.lit; curl += s.curl; vol += Hair.volume(s); n++;
+  // Average colour of the locks on one side of the head.
+  function tone(sel) {
+    var n = 0, hx = 0, hy = 0, sat = 0, lit = 0, shine = 0, frizz = 0;
+    for (var i = 0; i < sel.length; i++) {
+      var L = sel[i];
+      hx += Math.cos(L.hue * Math.PI / 180); hy += Math.sin(L.hue * Math.PI / 180);
+      sat += L.sat; lit += L.lit; shine += L.shine; frizz += L.frizz; n++;
     }
-    if (!n) return;
-    var hue = (Math.atan2(hy / n, hx / n) * 180 / Math.PI + 360) % 360;
-    var ex = 66 * (vol / n) + 30 * (curl / n) + 26;
-    // The inner edge sits low on the forehead: that curve is the hairline, and
-    // without it she reads as balding rather than as having her hair back.
-    ctx.beginPath();
-    ctx.ellipse(H.cx, H.cy, H.rx + ex * 0.86, H.ry + ex, 0, Math.PI * 0.84, Math.PI * 2.16);
-    ctx.ellipse(H.cx, H.cy + 62, H.rx * 0.99, H.ry * 0.94, 0, Math.PI * 2.16, Math.PI * 0.84, true);
-    ctx.closePath();
-    ctx.fillStyle = hsl(hue, sat / n, (lit / n) * 0.78);
-    ctx.fill();
-    // A soft shadow where the hair meets the face.
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(H.cx, H.cy, H.rx - 3, H.ry - 3, 0, 0, Math.PI * 2);
-    ctx.clip();
-    var sh = ctx.createLinearGradient(0, H.cy - H.ry * 0.5, 0, H.cy + 10);
-    sh.addColorStop(0, 'rgba(70,46,24,.34)'); sh.addColorStop(1, 'rgba(70,46,24,0)');
-    ctx.fillStyle = sh;
-    ctx.fillRect(H.cx - H.rx, H.cy - H.ry, H.rx * 2, H.ry);
-    ctx.restore();
+    if (!n) return null;
+    return {
+      hue: (Math.atan2(hy / n, hx / n) * 180 / Math.PI + 360) % 360,
+      sat: sat / n, lit: lit / n, shine: shine / n, frizz: frizz / n
+    };
   }
 
-  // One lock: a tapered ribbon, filled, outlined, with a highlight down its back.
-  function lock(ctx, L, hair, c, w0) {
-    w0 *= (1 - 0.34 * L.curl) * (0.82 + 0.3 * Hair.volume(L));
-    var pts = Hair.strandPath(L, hair.time, []);
+  // One lock as a tapered ribbon, appended to whatever path is open.
+  function ribbon(ctx, L, hair, w0, pts) {
+    pts = Hair.strandPath(L, hair.time, pts || []);
     var n = pts.length / 2;
-    if (n < 3) return;
-    var left = [], right = [];
+    if (n < 3) return null;
+    var w = w0 * (1 - 0.26 * L.curl) * (0.8 + 0.32 * Hair.volume(L));
+    var lx = [], ly = [], rx = [], ry = [];
     for (var i = 0; i < n; i++) {
       var x = pts[i * 2], y = pts[i * 2 + 1];
       var j = Math.min(n - 1, i + 1), k = Math.max(0, i - 1);
       var dx = pts[j * 2] - pts[k * 2], dy = pts[j * 2 + 1] - pts[k * 2 + 1];
-      var m = Math.hypot(dx, dy) || 1;
-      var px = -dy / m, py = dx / m;
+      var m = Math.hypot(dx, dy) || 1, px = -dy / m, py = dx / m;
       var u = i / (n - 1);
-      // Narrow at the root, full through the body, drawn to a point at the tip.
-      var w = w0 * Math.min(1, 0.45 + u * 5) * Math.pow(1 - u, 0.55);
-      left.push(x + px * w, y + py * w);
-      right.push(x - px * w, y - py * w);
+      var t = w * Math.min(1, 0.5 + u * 5) * Math.pow(1 - u, 0.85);
+      lx.push(x + px * t); ly.push(y + py * t);
+      rx.push(x - px * t); ry.push(y - py * t);
     }
-    ctx.beginPath();
-    ctx.moveTo(left[0], left[1]);
-    for (var a = 2; a < left.length; a += 2) ctx.lineTo(left[a], left[a + 1]);
-    for (var b = right.length - 2; b >= 0; b -= 2) ctx.lineTo(right[b], right[b + 1]);
+    ctx.moveTo(lx[0], ly[0]);
+    for (var a = 1; a < n; a++) ctx.lineTo(lx[a], ly[a]);
+    for (var b = n - 1; b >= 0; b--) ctx.lineTo(rx[b], ry[b]);
     ctx.closePath();
+    return pts;
+  }
 
-    var dim = L.back ? 0.78 : 1;
-    var g = ctx.createLinearGradient(pts[0], pts[1], pts[pts.length - 2], pts[pts.length - 1]);
-    g.addColorStop(0, hsl(L.hue, L.sat, L.lit * dim * 0.9));
-    g.addColorStop(0.45, hsl(L.hue, L.sat, L.lit * dim * 1.14));
-    g.addColorStop(1, hsl(L.hue, L.sat * 0.9, L.lit * dim * 0.82));
-    ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = c.inkSoft; ctx.lineWidth = 2.6; ctx.stroke();
+  // The scalp dome, so no parting ever shows the wall through it. Its inner
+  // edge is the hairline, low on the forehead.
+  function capPath(ctx, hair) {
+    var n = 0, vol = 0, curl = 0;
+    for (var i = 0; i < hair.strands.length; i++) {
+      vol += Hair.volume(hair.strands[i]); curl += hair.strands[i].curl; n++;
+    }
+    var ex = 14 + 22 * (vol / n) + 16 * (curl / n);
+    var rx = H.rx + ex * 0.86, ry = H.ry + ex;
+    // Not a clean ellipse: a perfectly smooth crown is the single thing that
+    // makes this read as a swimming cap. The wobble is fixed, not animated.
+    var from = Math.PI * 0.84, to = Math.PI * 2.16, steps = 60;
+    for (var k = 0; k <= steps; k++) {
+      var a = from + (to - from) * (k / steps);
+      var r = 1 + 0.052 * Math.sin(a * 3 + 1.1) + 0.03 * Math.sin(a * 6.3 + 2.4) +
+        0.018 * Math.sin(a * 11.4 + 0.4);
+      var x = H.cx + rx * r * Math.cos(a), y = H.cy + ry * r * Math.sin(a);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.ellipse(H.cx, H.cy + 62, H.rx * 0.99, H.ry * 0.94, 0, Math.PI * 2.16, Math.PI * 0.84, true);
+    ctx.closePath();
+    return { rx: rx, ry: ry, ex: ex };
+  }
 
-    // Gloss: a band of light down the upper half, strongest on well-glossed hair.
-    if (L.shine > 0.1) {
-      var cut = Math.max(3, Math.floor(n * 0.55));
+  /* Hair is drawn as ONE mass per layer, not as a stack of separate ribbons:
+     overlapping outlines read as scribble, a single silhouette reads as hair.
+     The path is stroked first and filled second, so only the outer half of the
+     stroke survives and the seams between locks never show. */
+  function hairMass(ctx, hair, locks, back, c, w0) {
+    var sel = [], i;
+    for (i = 0; i < locks.length; i++) if (!!locks[i].back === back) sel.push(locks[i]);
+    var T = tone(sel);
+    if (!T) return;
+    var dim = back ? 0.76 : 1;
+    var dark = hsl(T.hue, Math.min(96, T.sat + 8), T.lit * dim * 0.42);
+
+    var dome = null;
+    function build() {
       ctx.beginPath();
-      for (var s2 = 0; s2 < cut; s2++) {
-        var xx = pts[s2 * 2] * 0.62 + left[s2 * 2] * 0.38;
-        var yy = pts[s2 * 2 + 1] * 0.62 + left[s2 * 2 + 1] * 0.38;
-        if (s2 === 0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy);
-      }
-      ctx.strokeStyle = hsl(L.hue, Math.min(95, L.sat + 10), Math.min(93, L.lit * dim + 28));
-      ctx.lineWidth = w0 * 0.42;
-      ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.2 + L.shine * 0.5;
+      for (var k = 0; k < sel.length; k++) ribbon(ctx, sel[k], hair, w0);
+      if (!back) dome = capPath(ctx, hair);
+    }
+
+    build();
+    ctx.strokeStyle = dark; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
+
+    var top = H.cy - H.ry - 110, bottom = H.cy + 420;
+    var g = ctx.createLinearGradient(0, top, 0, bottom);
+    g.addColorStop(0, hsl(T.hue, T.sat * 0.92, T.lit * dim * 1.22));
+    g.addColorStop(0.34, hsl(T.hue, T.sat, T.lit * dim));
+    g.addColorStop(1, hsl(T.hue, T.sat * 0.88, T.lit * dim * 0.68));
+    ctx.fillStyle = g; ctx.fill();
+
+    ctx.save();
+    build(); ctx.clip();
+
+    // Where the locks meet, drawn from inside so the silhouette stays whole.
+    ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * dim * 0.58);
+    ctx.globalAlpha = 0.34; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+    for (i = 0; i < sel.length; i++) {
+      var p = Hair.strandPath(sel[i], hair.time, []);
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+      for (var q = 2; q < p.length; q += 2) ctx.lineTo(p[q], p[q + 1]);
       ctx.stroke();
+    }
+
+    // Texture across the crown. The lock seams above only exist where a lock
+    // hangs, so without these the top of the head is a bare gradient.
+    if (!back && dome) {
+      ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * 0.5);
+      ctx.lineCap = 'round';
+      for (var z = 0; z < 54; z++) {
+        var za = Math.PI * 0.86 + Math.PI * 1.28 * Hair.hash(z, 13);
+        var zr = 0.3 + 0.72 * Hair.hash(z, 17);
+        var zl = Math.PI * (0.06 + 0.16 * Hair.hash(z, 23));
+        ctx.globalAlpha = 0.05 + 0.1 * Hair.hash(z, 29);
+        ctx.lineWidth = 2 + 3 * Hair.hash(z, 31);
+        ctx.beginPath();
+        ctx.ellipse(H.cx, H.cy, dome.rx * zr, dome.ry * zr, 0, za, za + zl);
+        ctx.stroke();
+      }
       ctx.globalAlpha = 1;
     }
 
-    // Flyaways: the visible price of frizz.
-    if (L.frizz > 0.26) {
-      ctx.strokeStyle = hsl(L.hue, L.sat, L.lit * dim + 12, 0.75);
-      ctx.lineWidth = 2.2;
-      var fly = Math.round(L.frizz * 5);
-      for (var f = 0; f < fly; f++) {
-        var at = Math.floor((0.25 + 0.6 * Hair.hash(L.phase * 90, f)) * (n - 1));
-        var sx = pts[at * 2], sy = pts[at * 2 + 1];
-        var ang = Hair.hash(L.phase * 50, f + 9) * Math.PI * 2;
-        var len = 14 + L.frizz * 26;
+    if (!back && dome) {
+      // The band of light hair actually has: broken into strokes that follow
+      // the locks. One unbroken arc reads as wet plastic.
+      ctx.globalAlpha = 0.07 + T.shine * 0.17;
+      ctx.strokeStyle = hsl(T.hue, Math.min(90, T.sat + 4), Math.min(93, T.lit + 24));
+      ctx.lineCap = 'round';
+      var segs = [[1.12, 1.30], [1.34, 1.49], [1.55, 1.63], [1.70, 1.80]];
+      for (var v = 0; v < segs.length; v++) {
+        ctx.lineWidth = (10 + T.shine * 9) * (1 - v * 0.17);
         ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.quadraticCurveTo(sx + Math.cos(ang) * len * 0.6, sy + Math.sin(ang) * len * 0.6 - 6,
-          sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+        ctx.ellipse(H.cx, H.cy - 14, dome.rx * 0.76, dome.ry * 0.8, 0,
+          Math.PI * segs[v][0], Math.PI * segs[v][1]);
         ctx.stroke();
       }
     }
-  }
+    ctx.restore();
+    ctx.globalAlpha = 1;
 
-  function hairLayer(ctx, hair, locks, back, c, w0) {
-    for (var i = 0; i < locks.length; i++) {
-      if (!!locks[i].back !== back) continue;
-      lock(ctx, locks[i], hair, c, w0);
+    if (back) return;
+
+    // Frizz escapes the silhouette: the only strands drawn as strands.
+    if (T.frizz > 0.22) {
+      ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * dim + 10);
+      ctx.globalAlpha = 0.6; ctx.lineWidth = 1.9; ctx.lineCap = 'round';
+      for (i = 0; i < sel.length; i++) {
+        var L = sel[i];
+        if (L.frizz < 0.22) continue;
+        var pp = Hair.strandPath(L, hair.time, []);
+        var nn = pp.length / 2;
+        var fly = Math.round(L.frizz * 4);
+        for (var f = 0; f < fly; f++) {
+          var at = Math.floor((0.3 + 0.6 * Hair.hash(L.phase * 90, f)) * (nn - 1));
+          var sx = pp[at * 2], sy = pp[at * 2 + 1];
+          var ang = Hair.hash(L.phase * 50, f + 9) * Math.PI * 2;
+          var len = 12 + L.frizz * 24;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(sx + Math.cos(ang) * len * 0.6, sy + Math.sin(ang) * len * 0.6 - 5,
+            sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
     }
+
+    // A few fine hairs over the hairline, so it is not a drawn-on arc.
+    ctx.save();
+    ctx.strokeStyle = hsl(T.hue, T.sat * 0.9, T.lit * 0.6);
+    ctx.lineCap = 'round';
+    for (var w = 0; w < 22; w++) {
+      var a2 = Math.PI * 1.1 + (Math.PI * 0.8) * (w / 21);
+      var hx2 = H.cx + H.rx * 0.985 * Math.cos(a2);
+      var hy2 = H.cy + 62 + H.ry * 0.93 * Math.sin(a2);
+      var len2 = 4 + Hair.hash(w, 3) * 9;
+      var drift = (Hair.hash(w, 7) - 0.5) * 14;
+      ctx.lineWidth = 1.2 + Hair.hash(w, 11) * 1.4;
+      ctx.globalAlpha = 0.14 + Hair.hash(w, 5) * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(hx2, hy2 - 5);
+      ctx.quadraticCurveTo(hx2 + drift * 0.4, hy2 + len2 * 0.6, hx2 + drift, hy2 + len2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /* ---------------- particles & the tool in hand ---------------- */
@@ -486,23 +582,26 @@
     var breath = Math.sin(t * 1.15) * 5;
     var bob = breath * 1.5 + Math.sin(t * 0.47) * 3;
     var locks = Hair.locks(hair, LOCKS);
-    var w0 = 23;
+    var w0 = 26;
 
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     room(ctx, c, t, view);
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
-    hairLayer(ctx, hair, locks, true, c, w0 * 1.3);
+    hairMass(ctx, hair, locks, true, c, w0 * 1.35);
     ctx.restore();
 
+    if (!art) neck(ctx, c, bob);
     cape(ctx, c, breath);
-    neck(ctx, c, bob);
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
-    face(ctx, c, t, mood);
-    cap(ctx, hair);
-    hairLayer(ctx, hair, locks, false, c, w0);
+    if (art) {
+      ctx.drawImage(art, SPRITE.x, SPRITE.y, SPRITE.w, SPRITE.h);
+    } else {
+      face(ctx, c, t, mood);
+    }
+    hairMass(ctx, hair, locks, false, c, w0);
     ctx.restore();
 
     if (opts.particles) particles(ctx, opts.particles);
@@ -515,6 +614,6 @@
 
   return {
     scene: scene, THEMES: THEMES, particles: particles, toolCursor: toolCursor,
-    LOCKS: LOCKS, FLOOR: FLOOR
+    loadArt: loadArt, SPRITE: SPRITE, LOCKS: LOCKS, FLOOR: FLOOR
   };
 });
