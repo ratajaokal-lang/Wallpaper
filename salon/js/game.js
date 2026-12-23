@@ -295,7 +295,8 @@
     $('bar-heat').style.width = heat + '%';
     $('val-heat').textContent = heat + '%';
     $('hud-top').classList.toggle('scorching', heat >= 45);
-    state.hot = st.damage;
+    state.hotTarget = st.damage;
+    if (snap) state.hot = st.damage;
     var target = res.pct / 100;
     state.joy = snap ? target : state.joy;
     state.joyTarget = target;
@@ -489,6 +490,7 @@
     state.press += (0 - state.press) * Math.min(1, dt * 7);
     state.shake *= Math.exp(-dt * 9);
     state.joy += ((state.joyTarget == null ? 0.5 : state.joyTarget) - state.joy) * Math.min(1, dt * 2.6);
+    state.hot += ((state.hotTarget || 0) - state.hot) * Math.min(1, dt * 2.2);
 
     // Blinks, and eyes that drift back to the mirror when the hand is still.
     state.nextBlink -= dt;
@@ -530,7 +532,7 @@
   /* ---------- boot ---------- */
   function start(restored) {
     Hair.setMotion(!reduced);
-    Draw.loadArt('art/client.webp');
+    Draw.loadArt();
     load();
     if (restored && restored.day) {
       state.day = restored.day; state.coins = restored.coins || 0; state.best = restored.best || 0;

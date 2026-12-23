@@ -19,14 +19,38 @@
      Hair.HEAD so the procedural hair still roots in the right place, and the
      drawn face below stays as the fallback until the art loads. */
   var SPRITE = { x: 288.9, y: 252.4, w: 423, h: 581.5 };
-  var art = null;
-  function loadArt(src) {
+  // Three paintings of the same face, cropped onto the same landmarks so she
+  // does not jump between them. The build script rewrites these paths when it
+  // inlines the art for the single-file export.
+  var ART_FILES = { base: 'art/client.webp', happy: 'art/happy.webp', wince: 'art/wince.webp' };
+  var art = { base: null, happy: null, wince: null };
+  function loadArt() {
     if (typeof Image === 'undefined') return null;
-    var i = new Image();
-    i.decoding = 'async';
-    i.onload = function () { art = i; };
-    i.src = src;
-    return i;
+    Object.keys(ART_FILES).forEach(function (key) {
+      var i = new Image();
+      i.decoding = 'async';
+      i.onload = function () { art[key] = i; };
+      i.src = ART_FILES[key];
+    });
+    return art;
+  }
+
+  /* She is painted, so she cannot be posed; instead the three paintings are
+     cross-faded. Heat wins over a good match: a scorched client is not
+     pleased about the colour. */
+  function client(ctx, mood) {
+    ctx.drawImage(art.base, SPRITE.x, SPRITE.y, SPRITE.w, SPRITE.h);
+    var hurt = clamp((mood.hot - 0.3) / 0.26, 0, 1);
+    var glad = clamp((mood.joy - 0.58) / 0.24, 0, 1) * (1 - hurt);
+    if (art.wince && hurt > 0.01) {
+      ctx.globalAlpha = hurt;
+      ctx.drawImage(art.wince, SPRITE.x, SPRITE.y, SPRITE.w, SPRITE.h);
+    }
+    if (art.happy && glad > 0.01) {
+      ctx.globalAlpha = glad;
+      ctx.drawImage(art.happy, SPRITE.x, SPRITE.y, SPRITE.w, SPRITE.h);
+    }
+    ctx.globalAlpha = 1;
   }
 
   var THEMES = {
@@ -667,15 +691,11 @@
     hairMass(ctx, hair, locks, true, c, w0 * 1.35);
     ctx.restore();
 
-    if (!art) neck(ctx, c, bob);
+    if (!art.base) neck(ctx, c, bob);
     cape(ctx, c, breath);
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
-    if (art) {
-      ctx.drawImage(art, SPRITE.x, SPRITE.y, SPRITE.w, SPRITE.h);
-    } else {
-      face(ctx, c, t, mood);
-    }
+    if (art.base) client(ctx, mood); else face(ctx, c, t, mood);
     hairMass(ctx, hair, locks, false, c, w0);
     ctx.restore();
 
