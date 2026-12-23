@@ -11,7 +11,7 @@
   'use strict';
 
   var H = Hair.HEAD;
-  var LOCKS = 34;
+  var LOCKS = 46;
   var FLOOR = 1010;
 
   /* The client is a painted sprite rather than canvas ovals: a face assembled
@@ -52,9 +52,17 @@
 
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
   function lerp(a, b, t) { return a + (b - a) * t; }
+  /* Memoised, and quantised to whole degrees and percents. Building and
+     parsing one of these strings per strand per frame was costing more than
+     all the geometry in the renderer together. */
+  var colours = {};
   function hsl(h, s, l, a) {
-    return 'hsl(' + h.toFixed(1) + ' ' + clamp(s, 0, 100).toFixed(0) + '% ' +
-      clamp(l, 0, 100).toFixed(0) + '%' + (a == null ? '' : ' / ' + a) + ')';
+    var hi = Math.round(h), si = Math.round(clamp(s, 0, 100)), li = Math.round(clamp(l, 0, 100));
+    var key = a == null ? hi + '|' + si + '|' + li : hi + '|' + si + '|' + li + '|' + a;
+    var hit = colours[key];
+    if (hit) return hit;
+    return (colours[key] = 'hsl(' + hi + ' ' + si + '% ' + li + '%' +
+      (a == null ? '' : ' / ' + a) + ')');
   }
 
   /* ---------------- the room ---------------- */
@@ -333,7 +341,7 @@
 
   // One lock as a tapered ribbon, appended to whatever path is open.
   function ribbon(ctx, L, hair, w0, pts) {
-    pts = Hair.strandPath(L, hair.time, pts || []);
+    if (!pts) pts = Hair.strandPath(L, hair.time, []);
     var n = pts.length / 2;
     if (n < 3) return null;
     var w = w0 * (1 - 0.26 * L.curl) * (0.8 + 0.32 * Hair.volume(L));
@@ -362,7 +370,7 @@
     for (var i = 0; i < hair.strands.length; i++) {
       vol += Hair.volume(hair.strands[i]); curl += hair.strands[i].curl; n++;
     }
-    var ex = 14 + 22 * (vol / n) + 16 * (curl / n);
+    var ex = 18 + 30 * (vol / n) + 20 * (curl / n);
     var rx = H.rx + ex * 0.86, ry = H.ry + ex;
     // Not a clean ellipse: a perfectly smooth crown is the single thing that
     // makes this read as a swimming cap. The wobble is fixed, not animated.
@@ -383,6 +391,10 @@
      overlapping outlines read as scribble, a single silhouette reads as hair.
      The path is stroked first and filled second, so only the outer half of the
      stroke survives and the seams between locks never show. */
+  var SHADES = 7, BUCKETS = SHADES * 12;
+  var bucket = [];
+  for (var bq = 0; bq < BUCKETS; bq++) bucket.push({ n: 0, idx: [] });
+  var buf = [];
   function hairMass(ctx, hair, locks, back, c, w0) {
     var sel = [], i;
     for (i = 0; i < locks.length; i++) if (!!locks[i].back === back) sel.push(locks[i]);
@@ -391,14 +403,17 @@
     var dim = back ? 0.76 : 1;
     var dark = hsl(T.hue, Math.min(96, T.sat + 8), T.lit * dim * 0.42);
 
-    var dome = null;
-    function build() {
-      ctx.beginPath();
-      for (var k = 0; k < sel.length; k++) ribbon(ctx, sel[k], hair, w0);
-      if (!back) dome = capPath(ctx, hair);
-    }
+    /* Each lock's geometry is laid out once a frame and reused for the
+       silhouette, the clip and the seams; recomputing it per pass cost more
+       than everything else in the renderer put together. */
+    var paths = [];
+    for (i = 0; i < sel.length; i++) paths.push(Hair.strandPath(sel[i], hair.time, []));
 
-    build();
+    var dome = null;
+    ctx.beginPath();
+    for (i = 0; i < sel.length; i++) ribbon(ctx, sel[i], hair, w0, paths[i]);
+    if (!back) dome = capPath(ctx, hair);
+
     ctx.strokeStyle = dark; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
 
     var top = H.cy - H.ry - 110, bottom = H.cy + 420;
@@ -409,15 +424,72 @@
     ctx.fillStyle = g; ctx.fill();
 
     ctx.save();
-    build(); ctx.clip();
+    ctx.clip();          // the path from the fill is still current
+
+    /* The fill above is one averaged colour across the whole layer, which made
+       dyeing one side recolour the entire head. Each lock is now laid down in
+       its own colour inside the silhouette, and the shading goes over the top
+       as light rather than as hue, so a half-finished dye reads as half done. */
+    for (i = 0; i < sel.length; i++) {
+      ctx.beginPath();
+      ribbon(ctx, sel[i], hair, w0 * 1.08, paths[i]);
+      ctx.fillStyle = hsl(sel[i].hue, sel[i].sat, sel[i].lit * dim);
+      ctx.fill();
+    }
+    var shade = ctx.createLinearGradient(0, top, 0, bottom);
+    shade.addColorStop(0, 'rgba(255,248,232,.26)');
+    shade.addColorStop(0.36, 'rgba(255,248,232,0)');
+    shade.addColorStop(1, 'rgba(26,16,8,.3)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(H.cx - 520, top, 1040, bottom - top);
+
+    function trace(p) {
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+      for (var q = 2; q < p.length; q += 2) ctx.lineTo(p[q], p[q + 1]);
+      ctx.stroke();
+    }
 
     // Where the locks meet, drawn from inside so the silhouette stays whole.
     ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * dim * 0.58);
-    ctx.globalAlpha = 0.34; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
-    for (i = 0; i < sel.length; i++) {
-      var p = Hair.strandPath(sel[i], hair.time, []);
-      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
-      for (var q = 2; q < p.length; q += 2) ctx.lineTo(p[q], p[q + 1]);
+    ctx.globalAlpha = 0.3; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (i = 0; i < sel.length; i++) trace(paths[i]);
+
+    /* Every strand of the front layer, drawn fine and faint over the mass.
+       The mass alone is a flat shape; hair is made of hairs, and this puts
+       them back without returning to a scribble of outlined ribbons. The back
+       layer is skipped: it sits behind her head, where none of this shows. */
+    /* Every strand of this layer, drawn fine and faint over the mass: the mass
+       alone is a flat shape, and hair is made of hairs. Setting a stroke style
+       costs ~18x what the stroke itself does, so strands are bucketed by the
+       style they want and each bucket is laid down as one path, one stroke —
+       a few style changes a frame instead of two hundred. */
+    var all = hair.strands;
+    for (var b2 = 0; b2 < BUCKETS; b2++) { bucket[b2].n = 0; }
+    for (i = 0; i < all.length; i++) {
+      if ((all[i].depth > 0.52) !== back) continue;
+      var v2 = Hair.hash(all[i].phase * 37, i);
+      // bucketed by shade AND by hue, so a dyed patch keeps its own colour
+      var bi = (((all[i].hue / 30) | 0) % 12) * SHADES + Math.min(SHADES - 1, (v2 * SHADES) | 0);
+      bucket[bi].idx[bucket[bi].n++] = i;
+    }
+    for (b2 = 0; b2 < BUCKETS; b2++) {
+      var B = bucket[b2];
+      if (!B.n) continue;
+      var vary = ((b2 % SHADES) + 0.5) / SHADES;
+      ctx.beginPath();
+      var hs = 0, hc = 0, ss = 0, ls = 0;
+      for (var m = 0; m < B.n; m++) {
+        var S = all[B.idx[m]];
+        hc += Math.cos(S.hue * Math.PI / 180); hs += Math.sin(S.hue * Math.PI / 180);
+        ss += S.sat; ls += S.lit;
+        var sp = Hair.strandPath(S, hair.time, buf);
+        ctx.moveTo(sp[0], sp[1]);
+        for (var r2 = 2; r2 < sp.length; r2 += 2) ctx.lineTo(sp[r2], sp[r2 + 1]);
+      }
+      ctx.strokeStyle = hsl((Math.atan2(hs / B.n, hc / B.n) * 180 / Math.PI + 360) % 360,
+        (ss / B.n) * (0.84 + 0.3 * vary), (ls / B.n) * dim * (0.58 + 0.78 * vary));
+      ctx.lineWidth = 0.75 + 1.6 * vary;
+      ctx.globalAlpha = 0.18 + 0.38 * vary;
       ctx.stroke();
     }
 
@@ -426,14 +498,17 @@
     if (!back && dome) {
       ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * 0.5);
       ctx.lineCap = 'round';
-      for (var z = 0; z < 54; z++) {
-        var za = Math.PI * 0.86 + Math.PI * 1.28 * Hair.hash(z, 13);
-        var zr = 0.3 + 0.72 * Hair.hash(z, 17);
-        var zl = Math.PI * (0.06 + 0.16 * Hair.hash(z, 23));
-        ctx.globalAlpha = 0.05 + 0.1 * Hair.hash(z, 29);
-        ctx.lineWidth = 2 + 3 * Hair.hash(z, 31);
+      for (var band = 0; band < 4; band++) {       // batched, same reason
         ctx.beginPath();
-        ctx.ellipse(H.cx, H.cy, dome.rx * zr, dome.ry * zr, 0, za, za + zl);
+        for (var z = band; z < 80; z += 4) {
+          var za = Math.PI * 0.86 + Math.PI * 1.28 * Hair.hash(z, 13);
+          var zr = 0.26 + 0.78 * Hair.hash(z, 17);
+          var zl = Math.PI * (0.05 + 0.2 * Hair.hash(z, 23));
+          ctx.moveTo(H.cx + dome.rx * zr * Math.cos(za), H.cy + dome.ry * zr * Math.sin(za));
+          ctx.ellipse(H.cx, H.cy, dome.rx * zr, dome.ry * zr, 0, za, za + zl);
+        }
+        ctx.globalAlpha = 0.05 + 0.04 * band;
+        ctx.lineWidth = 1.4 + 1.1 * band;
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
@@ -466,7 +541,7 @@
       for (i = 0; i < sel.length; i++) {
         var L = sel[i];
         if (L.frizz < 0.22) continue;
-        var pp = Hair.strandPath(L, hair.time, []);
+        var pp = paths[i];
         var nn = pp.length / 2;
         var fly = Math.round(L.frizz * 4);
         for (var f = 0; f < fly; f++) {

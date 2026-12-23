@@ -14,7 +14,7 @@
   var HEAD = { cx: 500, cy: 452, rx: 172, ry: 196 };
   var SEG = 9;                  // length of one strand segment, stage units
   var MAX_LEN = 420, MIN_LEN = 56;
-  var STRANDS = 150;
+  var STRANDS = 240;
   var motion = 1;            // set to 0 to hold the hair still (reduced motion)
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -100,7 +100,7 @@
     var scalpRun = span * (HEAD.rx + HEAD.ry) * 0.5;
     // Hair sits on top of the head, not on its outline. Layers sit at
     // different distances out, and that spread is what reads as volume.
-    var pad = (5 + s.depth * 44) * volume(s);
+    var pad = (7 + s.depth * 56) * volume(s);
     var kx = HEAD.rx + pad, ky = HEAD.ry + pad;
     var ky2 = ky + 112, cy2 = HEAD.cy + 78;   // keeps hair off the face and neck
     var drop = 1 - 0.4 * s.curl;
