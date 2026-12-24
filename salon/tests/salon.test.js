@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const Hair = require('../js/hair.js');
 const Clients = require('../js/clients.js');
+const Styles = require('../js/styles.js');
 
 function freshRnd(seed) {
   let r = seed;
@@ -228,4 +229,50 @@ test('a fringe strand lies over the forehead, not out around the skull', () => {
   assert.ok(tipY > Hair.HEAD.cy, 'it falls past the middle of the head');
   assert.ok(Math.abs(tipX - Hair.HEAD.cx) < Hair.HEAD.rx,
     'it stays over the face rather than sweeping outside the skull');
+});
+
+test('every painted style has art and a sane fit', () => {
+  const fs = require('fs');
+  const path = require('path');
+  assert.ok(Styles.STYLES.length >= 3, 'there are styles to choose between');
+  const keys = new Set();
+  for (const s of Styles.STYLES) {
+    assert.ok(!keys.has(s.key), 'style keys are unique: ' + s.key);
+    keys.add(s.key);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', s.src)), 'art exists: ' + s.src);
+    assert.ok(s.len >= 0 && s.len <= 1, s.key + ' length in range');
+    assert.ok(s.curl >= 0 && s.curl <= 1, s.key + ' curl in range');
+    assert.ok(s.fringe >= 0 && s.fringe <= 1, s.key + ' fringe in range');
+    assert.ok(s.scale > 0.2 && s.scale < 1.5, s.key + ' fit scale is plausible');
+    // The face opening sits near the middle of the source art in every wig.
+    assert.ok(Math.abs(s.cx - Styles.SRC_W / 2) < 60, s.key + ' opening is centred');
+  }
+});
+
+test('each style is what the hair looks most like when it is that style', () => {
+  // Asking for a style's own numbers must return that style, or the catalogue
+  // has a hole and the hair will never settle on it.
+  for (const s of Styles.STYLES) {
+    const got = Styles.pick({ len: s.len, curl: s.curl, fringe: s.fringe });
+    assert.strictEqual(got.key, s.key, s.key + ' picked itself, got ' + got.key);
+  }
+});
+
+test('cutting hair off moves her to a shorter painted style', () => {
+  const hair = Hair.createHair({ len: 380, curl: 0.05, frizz: 0.05, fringe: 0.1 });
+  const before = Styles.pick(Hair.stats(hair));
+  for (let i = 0; i < 200; i++) {
+    for (let k = -2; k <= 2; k++) {
+      Hair.applyTool(hair, 'snip', Hair.HEAD.cx + k * 120, Hair.HEAD.cy + 240, 150, 0.05);
+    }
+  }
+  const after = Styles.pick(Hair.stats(hair));
+  assert.notStrictEqual(after.key, before.key, 'the style changed after a long cut');
+  assert.ok(after.len < before.len, 'and it got shorter: ' + before.key + ' -> ' + after.key);
+});
+
+test('a missing stat never picks nothing', () => {
+  assert.ok(Styles.pick({}).key, 'an empty state still resolves to a style');
+  assert.ok(Styles.byKey(Styles.STYLES[0].key));
+  assert.strictEqual(Styles.byKey('no-such-style'), null);
 });

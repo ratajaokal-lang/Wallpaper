@@ -22,8 +22,8 @@
   ];
   var FRINGES = [
     { key: 'none',    label: 'no fringe',          fringe: 0.0 },
-    { key: 'blunt',   label: 'a blunt fringe',     fringe: 0.5 },
-    { key: 'curtain', label: 'long curtain bangs', fringe: 0.86 }
+    { key: 'blunt',   label: 'a blunt fringe',     fringe: 0.3 },
+    { key: 'curtain', label: 'long curtain bangs', fringe: 0.44 }
   ];
   var FINISH = [
     { key: 'natural', label: 'natural finish', shine: 0.32 },

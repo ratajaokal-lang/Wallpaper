@@ -12,6 +12,12 @@
 
   var H = Hair.HEAD;
   var LOCKS = 46, FRINGE_LOCKS = 16;
+  /* How the hair is drawn, as opposed to what shape it is.
+       texture — strand lines, lock seams, crown scribble (what shipped)
+       ink     — flat colour inside one bold outline, like the character's art
+       soft    — painted gradient, no lines, broad soft light */
+  var LOOK = 'texture';
+  function setLook(n) { LOOK = n; }
   var FLOOR = 1010;
 
   /* The client is a painted sprite rather than canvas ovals: a face assembled
@@ -24,6 +30,7 @@
   // inlines the art for the single-file export.
   var ART_FILES = { base: 'art/client.webp', happy: 'art/happy.webp', wince: 'art/wince.webp' };
   var art = { base: null, happy: null, wince: null };
+  var wigs = {};                       // style key -> painted hair image
   function loadArt() {
     if (typeof Image === 'undefined') return null;
     Object.keys(ART_FILES).forEach(function (key) {
@@ -32,8 +39,99 @@
       i.onload = function () { art[key] = i; };
       i.src = ART_FILES[key];
     });
+    if (typeof Styles !== 'undefined') {
+      Styles.STYLES.forEach(function (st) {
+        var i = new Image();
+        i.decoding = 'async';
+        i.onload = function () { wigs[st.key] = i; };
+        i.src = st.src;
+      });
+    }
     return art;
   }
+
+  /* The art is painted in a pale neutral so it can be dyed. Multiplying a
+     colour through it keeps every brush stroke and shadow the illustrator put
+     there and only moves the hue — far better than flooding it flat. The
+     result is cached, because doing this to a 768px image every frame is not
+     affordable; it is redone only when the colour has actually moved. */
+  var tintCache = {};
+  var tintOrder = [];
+  function tinted(key, img, hue, sat, lit, damage) {
+    var h = Math.round(hue / 4) * 4, sa = Math.round(sat / 5) * 5;
+    var li = Math.round(lit / 3) * 3, dm = Math.round(damage * 4);
+    var id = key + '|' + h + '|' + sa + '|' + li + '|' + dm;
+    var hit = tintCache[id];
+    if (hit) return hit;
+    var c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    var q = c.getContext('2d');
+    q.drawImage(img, 0, 0);
+    q.globalCompositeOperation = 'multiply';
+    // scorched hair goes dull and a little darker, whatever colour it is
+    q.fillStyle = hsl(h, sa * (1 - 0.3 * damage), li * (1 - 0.18 * damage));
+    q.fillRect(0, 0, c.width, c.height);
+    q.globalCompositeOperation = 'destination-in';
+    q.drawImage(img, 0, 0);
+    tintCache[id] = c;
+    tintOrder.push(id);
+    while (tintOrder.length > 10) delete tintCache[tintOrder.shift()];
+    return c;
+  }
+
+  /* Where a style sits on her head, in stage units. */
+  function place(st, img) {
+    var s = st.scale * (Styles.SRC_W / img.width);
+    return { x: H.cx - st.cx * st.scale, y: st.dy, w: img.width * s, h: img.height * s };
+  }
+
+  var shown = null, fading = null, mix = 1;
+  function paintedHair(ctx, hair, stats, dt) {
+    if (typeof Styles === 'undefined') return false;
+    var want = Styles.pick(stats);
+    if (!wigs[want.key]) return false;
+    if (!shown) { shown = want; mix = 1; }
+    if (want.key !== shown.key) { fading = shown; shown = want; mix = 0; }
+    mix = Math.min(1, mix + (dt || 1 / 60) * 4);     // ~a quarter second to swap
+
+    function lay(st, alpha) {
+      var img = wigs[st.key];
+      if (!img || alpha <= 0.004) return;
+      var p = place(st, img);
+      var t = tinted(st.key, img, stats.hue, stats.sat == null ? 40 : stats.sat,
+        stats.lit == null ? 32 : stats.lit, stats.damage || 0);
+      ctx.globalAlpha = alpha;
+      // Frizz shows as a soft halo of stray hair around the silhouette.
+      if (stats.frizz > 0.3) {
+        var g2 = (stats.frizz - 0.3) * 0.5;
+        ctx.globalAlpha = alpha * g2 * 0.5;
+        ctx.drawImage(t, p.x - p.w * 0.012, p.y - p.h * 0.012, p.w * 1.024, p.h * 1.024);
+        ctx.globalAlpha = alpha;
+      }
+      ctx.drawImage(t, p.x, p.y, p.w, p.h);
+      // Gloss: a soft band of light across the crown.
+      if (stats.shine > 0.3) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = alpha * (stats.shine - 0.3) * 0.5;
+        var sheen = ctx.createLinearGradient(0, p.y + p.h * 0.1, 0, p.y + p.h * 0.42);
+        sheen.addColorStop(0, 'rgba(255,255,255,0)');
+        sheen.addColorStop(0.5, 'rgba(255,250,235,1)');
+        sheen.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sheen;
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.fillRect(p.x, p.y + p.h * 0.1, p.w, p.h * 0.32);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    if (fading && mix < 1) lay(fading, 1 - mix);
+    lay(shown, mix);
+    if (mix >= 1) fading = null;
+    return true;
+  }
+  function resetHairFade() { shown = null; fading = null; mix = 1; }
 
   /* She is painted, so she cannot be posed; instead the three paintings are
      cross-faded. Heat wins over a good match: a scorched client is not
@@ -441,7 +539,9 @@
     for (i = 0; i < sel.length; i++) ribbon(ctx, sel[i], hair, w0, paths[i]);
     if (part === 'front') dome = capPath(ctx, hair);
 
-    ctx.strokeStyle = dark; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.strokeStyle = LOOK === 'soft' ? hsl(T.hue, T.sat * 0.7, T.lit * dim * 0.6) : dark;
+    ctx.lineWidth = LOOK === 'ink' ? 13 : LOOK === 'soft' ? 4 : 8;
+    ctx.lineJoin = 'round'; ctx.stroke();
 
     var top = H.cy - H.ry - 110, bottom = H.cy + 420;
     var g = ctx.createLinearGradient(0, top, 0, bottom);
@@ -477,9 +577,11 @@
     }
 
     // Where the locks meet, drawn from inside so the silhouette stays whole.
-    ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * dim * 0.58);
-    ctx.globalAlpha = 0.3; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
-    for (i = 0; i < sel.length; i++) trace(paths[i]);
+    if (LOOK === 'texture') {
+      ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * dim * 0.58);
+      ctx.globalAlpha = 0.3; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+      for (i = 0; i < sel.length; i++) trace(paths[i]);
+    }
 
     /* Every strand of the front layer, drawn fine and faint over the mass.
        The mass alone is a flat shape; hair is made of hairs, and this puts
@@ -490,7 +592,7 @@
        costs ~18x what the stroke itself does, so strands are bucketed by the
        style they want and each bucket is laid down as one path, one stroke —
        a few style changes a frame instead of two hundred. */
-    var all = hair.strands;
+    var all = LOOK === 'ink' ? [] : hair.strands;
     for (var b2 = 0; b2 < BUCKETS; b2++) { bucket[b2].n = 0; }
     for (i = 0; i < all.length; i++) {
       if (!!all[i].fringe !== fringe) continue;
@@ -516,14 +618,14 @@
       }
       ctx.strokeStyle = hsl((Math.atan2(hs / B.n, hc / B.n) * 180 / Math.PI + 360) % 360,
         (ss / B.n) * (0.84 + 0.3 * vary), (ls / B.n) * dim * (0.58 + 0.78 * vary));
-      ctx.lineWidth = 0.75 + 1.6 * vary;
-      ctx.globalAlpha = 0.18 + 0.38 * vary;
+      ctx.lineWidth = (0.75 + 1.6 * vary) * (LOOK === 'soft' ? 1.5 : 1);
+      ctx.globalAlpha = (0.18 + 0.38 * vary) * (LOOK === 'soft' ? 0.3 : 1);
       ctx.stroke();
     }
 
     // Texture across the crown. The lock seams above only exist where a lock
     // hangs, so without these the top of the head is a bare gradient.
-    if (!back && dome) {
+    if (!back && dome && LOOK === 'texture') {
       ctx.strokeStyle = hsl(T.hue, T.sat, T.lit * 0.5);
       ctx.lineCap = 'round';
       for (var band = 0; band < 4; band++) {       // batched, same reason
@@ -545,12 +647,13 @@
     if (!back && dome) {
       // The band of light hair actually has: broken into strokes that follow
       // the locks. One unbroken arc reads as wet plastic.
-      ctx.globalAlpha = 0.07 + T.shine * 0.17;
+      ctx.globalAlpha = (0.07 + T.shine * 0.17) * (LOOK === 'soft' ? 0.75 : 1);
       ctx.strokeStyle = hsl(T.hue, Math.min(90, T.sat + 4), Math.min(93, T.lit + 24));
       ctx.lineCap = 'round';
       var segs = [[1.12, 1.30], [1.34, 1.49], [1.55, 1.63], [1.70, 1.80]];
       for (var v = 0; v < segs.length; v++) {
-        ctx.lineWidth = (10 + T.shine * 9) * (1 - v * 0.17);
+        ctx.lineWidth = (10 + T.shine * 9) * (1 - v * 0.17) *
+          (LOOK === 'ink' ? 1.5 : LOOK === 'soft' ? 3.2 : 1);
         ctx.beginPath();
         ctx.ellipse(H.cx, H.cy - 14, dome.rx * 0.76, dome.ry * 0.8, 0,
           Math.PI * segs[v][0], Math.PI * segs[v][1]);
@@ -591,7 +694,7 @@
     ctx.save();
     ctx.strokeStyle = hsl(T.hue, T.sat * 0.9, T.lit * 0.6);
     ctx.lineCap = 'round';
-    for (var w = 0; w < 22; w++) {
+    for (var w = 0; LOOK === 'texture' && w < 22; w++) {
       var a2 = Math.PI * 1.1 + (Math.PI * 0.8) * (w / 21);
       var hx2 = H.cx + H.rx * 0.985 * Math.cos(a2);
       var hy2 = H.cy + 62 + H.ry * 0.93 * Math.sin(a2);
@@ -686,14 +789,19 @@
     var bob = breath * 1.5 + Math.sin(t * 0.47) * 3;
     var locks = Hair.locks(hair, LOCKS);
     var bangs = Hair.locks(hair, FRINGE_LOCKS, 'fringe');
+    if (!Hair.stats) throw new Error('hair.js must load before draw.js');
     var w0 = 26;
 
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     room(ctx, c, t, view);
 
+    var stats = opts.stats || Hair.stats(hair);
+    var painted = typeof Styles !== 'undefined' && Styles.pick(stats) &&
+      wigs[Styles.pick(stats).key];
+
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
-    hairMass(ctx, hair, locks, 'back', c, w0 * 1.35);
+    if (!painted) hairMass(ctx, hair, locks, 'back', c, w0 * 1.35);
     ctx.restore();
 
     if (!art.base) neck(ctx, c, bob);
@@ -701,9 +809,13 @@
 
     ctx.save(); ctx.translate(Math.sin(t * 0.47) * 2, bob);
     if (art.base) client(ctx, mood); else face(ctx, c, t, mood);
-    hairMass(ctx, hair, locks, 'front', c, w0);
-    // The fringe is the frontmost layer: it lies on the forehead, over her.
-    if (bangs.length) hairMass(ctx, hair, bangs, 'fringe', c, w0 * 0.74);
+    if (painted) {
+      paintedHair(ctx, hair, stats, opts.dt);
+    } else {
+      hairMass(ctx, hair, locks, 'front', c, w0);
+      // The fringe is the frontmost layer: it lies on the forehead, over her.
+      if (bangs.length) hairMass(ctx, hair, bangs, 'fringe', c, w0 * 0.74);
+    }
     ctx.restore();
 
     if (opts.particles) particles(ctx, opts.particles);
@@ -716,6 +828,7 @@
 
   return {
     scene: scene, THEMES: THEMES, particles: particles, toolCursor: toolCursor,
-    loadArt: loadArt, SPRITE: SPRITE, LOCKS: LOCKS, FLOOR: FLOOR
+    loadArt: loadArt, SPRITE: SPRITE, LOCKS: LOCKS, FLOOR: FLOOR,
+    setLook: setLook, resetHairFade: resetHairFade
   };
 });

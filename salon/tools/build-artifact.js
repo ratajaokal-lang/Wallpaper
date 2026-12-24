@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Flattens the salon into one HTML file for publishing as a Claude Artifact.
    Artifacts supply their own <!doctype>, <head> and <body>, so this strips the
-   document skeleton and inlines the stylesheet and the four scripts.
+   document skeleton and inlines the stylesheet, the scripts and the art.
 
    Usage: node tools/build-artifact.js [out.html] */
 'use strict';
@@ -36,8 +36,9 @@ const scripts = Array.from(body.matchAll(/<script src="([^"]+)"><\/script>/g), m
 let markup = body.replace(/\s*<script src="[^"]+"><\/script>/g, '');
 
 // The standalone file has no folder beside it, so every picture is inlined.
-const inlineArt = src => read(src).trim().replace(/'art\/([\w-]+\.webp)'/g, (_, name) =>
-  "'data:image/webp;base64," + fs.readFileSync(path.join(root, 'art', name)).toString('base64') + "'");
+// Matches art/client.webp and art/hair/bob.webp alike.
+const inlineArt = src => read(src).trim().replace(/'(art\/[\w-]+(?:\/[\w-]+)?\.webp)'/g, (_, rel) =>
+  "'data:image/webp;base64," + fs.readFileSync(path.join(root, rel)).toString('base64') + "'");
 
 const parts = [
   keep,

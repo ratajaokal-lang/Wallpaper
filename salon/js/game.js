@@ -61,6 +61,9 @@
     state.parts.length = 0;
     renderTicket();
     updateMeters(true);
+    // A new client arrives with the hair she walked in with, not a cross-fade
+    // out of whatever the last one left the chair with.
+    if (Draw.resetHairFade) Draw.resetHairFade();
     // She arrives with her hair swinging.
     Hair.push(state.hair, Hair.HEAD.cx, Hair.HEAD.cy + 260, 11, 0, 900, 1);
   }
@@ -184,14 +187,17 @@
   // The figure is drawn as large as the gap between the two bars allows, and
   // the room is cropped to suit — a small head in a wide room reads as a
   // picture of a game rather than a game.
-  var FIGURE_TOP = 118, FIGURE_BOTTOM = 985;
+  /* The painted hair is much bigger than the head it sits on — the long
+     styles run nearly the full width and height of the stage — so the camera
+     frames the hair, not the face, and never crops it sideways. */
+  var FIGURE_TOP = 150, FIGURE_BOTTOM = 1150;
   function fit() {
     var dpr = canvas.width / Math.max(1, canvas.clientWidth);
     var top = $('hud-top').offsetHeight * dpr;
     var bot = $('hud-bottom').offsetHeight * dpr;
     var gap = Math.max(120, canvas.height - top - bot);
     var wide = canvas.width / Hair.STAGE_W;
-    var s = Math.min(wide * 1.6, Math.max(wide, gap / (FIGURE_BOTTOM - FIGURE_TOP)));
+    var s = Math.min(wide, gap / (FIGURE_BOTTOM - FIGURE_TOP));
     var mid = (top + (canvas.height - bot)) / 2;
     return {
       s: s,
@@ -515,6 +521,7 @@
     Draw.scene(ctx, state.hair, state.hair.time, {
       theme: currentTheme(),
       view: state.view,
+      dt: dt,
       mood: { joy: state.joy, hot: state.hot, look: state.look, blink: state.blink },
       particles: state.parts,
       tool: state.tool,

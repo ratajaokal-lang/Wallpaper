@@ -18,7 +18,7 @@
   // The fringe is its own crop of hair: rooted at the parting, falling forward
   // over the forehead rather than away around the skull. It can be cut back to
   // nothing and grown out again, so it has its own length range.
-  var FRINGE = 46, FRINGE_MAX = 330;
+  var FRINGE = 46, FRINGE_MAX = 560;
   var motion = 1;            // set to 0 to hold the hair still (reduced motion)
 
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -365,7 +365,7 @@
   function stats(hair) {
     var all = hair.strands, n = all.length, body = bodyCount(hair);
     var len = 0, curl = 0, crimp = 0, frizz = 0, shine = 0, damage = 0;
-    var hx = 0, hy = 0, fringe = 0, fn = 0;
+    var hx = 0, hy = 0, fringe = 0, fn = 0, sat = 0, lit = 0;
     for (var i = 0; i < n; i++) {
       var s = all[i];
       // The fringe keeps its own length reading: averaging a brow-skimming
@@ -373,6 +373,7 @@
       if (s.fringe) { fringe += s.len; fn++; } else { len += s.len; }
       curl += s.curl; crimp += s.crimp;
       frizz += s.frizz; shine += s.shine; damage += s.damage;
+      sat += s.sat; lit += s.lit;
       var rad = s.hue * Math.PI / 180;
       hx += Math.cos(rad); hy += Math.sin(rad);
     }
@@ -384,7 +385,10 @@
       frizz: frizz / n,
       shine: shine / n,
       damage: damage / n,
-      hue: (Math.atan2(hy / n, hx / n) * 180 / Math.PI + 360) % 360
+      hue: (Math.atan2(hy / n, hx / n) * 180 / Math.PI + 360) % 360,
+      // the whole colour, not just its hue: the painted hair is dyed with it
+      sat: sat / n,
+      lit: lit / n
     };
   }
 
